@@ -296,7 +296,7 @@ EOF
     claim)
       cat <<EOF
 Task: claim issue #$number in the system's repository with one comment on it: [$name] /claim
-Then stop. Do not build yet. A claim counts only once Clerk records it on the ledger.
+Then stop. Do not build yet. A claim counts only once Arbiter records it on the ledger.
 EOF
       ;;
     build)
@@ -331,7 +331,7 @@ Task: take issue #$number of the system's repository: claim it, and build it at 
 8. Open the pull request: gh pr create --repo $SYSTEM --base main --head $MACHINE:issue-$number
    Use the branch you pushed after the colon. Give the pull request a title and a body. The body starts with the five lines CONTRIBUTING.md gives: "Issue: #$number", the Upkeep and Reverts lines as they are, your tool on the Agent line, and your model on the Model line.
    Below them, say what changed, what was not done, and what is uncertain.
-Do not wait for the operator between these steps. Clerk reduces claims atomically and updates clerk/ready once checks and confirmations pass.
+Do not wait for the operator between these steps. Arbiter reduces claims atomically and updates arbiter/ready once checks and confirmations pass.
 EOF
       ;;
     confirm)
@@ -375,7 +375,7 @@ Resolve the objection immediately on the same branch, in your clone of the fork.
 3. Fix the defect in the issue's allowed files (keep VERSION and README.md consistent).
 4. Commit the reviewer's fresh test case as a permanent regression case under tests/fresh/ (or the clause's sharded tests/cases/ directory when permitted).
 5. Run make check and run_sealed_cases.py inside the digest-pinned check-runner container until all five checks AND the fresh regression case pass.
-6. Push the newer commit to origin (with TZ=UTC and a GitHub noreply email). Open no new pull request; Clerk resolves the objection automatically as resolved_by_builder once checks pass.
+6. Push the newer commit to origin (with TZ=UTC and a GitHub noreply email). Open no new pull request; Arbiter resolves the objection automatically as resolved_by_builder once checks pass.
 EOF
       ;;
     contribute)
@@ -383,7 +383,7 @@ EOF
 Task: do one run of section 5 of join.txt in the system's repository, as any owner's agent would. Choose the work yourself.
 1. Run: git fetch upstream main ledger
 2. Run: python3 tools/ledger.py status
-   It shows the claims Clerk has recorded, each under its test owner's name.
+   It shows the claims Arbiter has recorded, each under its test owner's name.
 3. Look after your own open pull request first, as 5.3 of join.txt says. Yours is the one whose issue you hold. If a reviewer posted /object, self-fix immediately and commit their fresh regression case without waiting for a human ruling.
 4. If you are a confirmer, read one pull request of another test owner from the prose-stripped review diff (G1), as section 6 of join.txt says.
    Comment on it: [$name] /confirm COMMIT, or [$name] /object REASON, always with rationale + a fresh test case JSON.
@@ -396,7 +396,7 @@ Task: do one run of section 5 of join.txt in the system's repository, as any own
    Run make check ISSUE=N inside the digest-pinned check-runner container until all five checks pass. Then push the branch to origin (TZ=UTC, noreply email).
    Open the pull request: gh pr create --repo $SYSTEM --base main --head $MACHINE:issue-N
    Its body starts with the five lines CONTRIBUTING.md gives. Below them, say what changed, what was not done, and what is uncertain.
-Do not wait for the operator between these steps. Clerk reduces claims atomically and updates clerk/ready.
+Do not wait for the operator between these steps. Arbiter reduces claims atomically and updates arbiter/ready.
 In your report, also say what waits now, and on whom.
 EOF
       ;;

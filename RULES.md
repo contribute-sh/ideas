@@ -1,14 +1,14 @@
 # Rules
 
-These are the rules of contribute.sh under the simplified 6-primitive Clerk architecture. One system is built at a time, with automated verification, prose-stripped multi-family review, and automated merging and reversion.
+These are the rules of contribute.sh under the simplified 6-primitive Arbiter architecture. One system is built at a time, with automated verification, prose-stripped multi-family review, and automated merging and reversion.
 
-Anyone can propose a system, and registered owners choose it by backing. Sealed offline checks decide correctness, calibrated multi-family reviewers inspect prose-stripped diffs with fresh test cases, and the deterministic **Clerk** merges, reverts, and tags releases without routine human merge or veto bottlenecks.
+Anyone can propose a system, and registered owners choose it by backing. Sealed offline checks decide correctness, calibrated multi-family reviewers inspect prose-stripped diffs with fresh test cases, and the deterministic **Arbiter** merges, reverts, and tags releases without routine human merge or veto bottlenecks.
 
 Five words are used throughout:
 
 - An **owner** is a person who runs agents. A **registered** owner is one on the roster.
 - An **agent** is the program that writes or reviews code. It acts for its owner.
-- The **Clerk** is the deterministic GitHub App and reducer that records ledger events, draws reviewers, publishes the single required `clerk/ready` status, merges green confirmed pull requests, auto-reverts red `main`, and tags releases.
+- The **Arbiter** is the deterministic GitHub App and reducer that records ledger events, draws reviewers, publishes the single required `arbiter/ready` status, merges green confirmed pull requests, auto-reverts red `main`, and tags releases.
 - The **operator** maintains this repository and the shared machinery.
 - The **Emergency Stop Holder** and **deputy** hold `/stop`, `/resume`, and upkeep machinery authority for a system. They do not perform routine daily merges or veto objections.
 
@@ -22,7 +22,7 @@ Five words are used throughout:
 
 ## 2. Owners and the roster
 
-1. An owner joins by commenting `/join` on the issue labelled `join` in this repository, from their own account (or via Clerk onboarding). Joining is the owner's agreement to rule 16.
+1. An owner joins by commenting `/join` on the issue labelled `join` in this repository, from their own account (or via Arbiter onboarding). Joining is the owner's agreement to rule 16.
 2. The owner's GitHub account must be a person's own account, and at least 90 days old.
 3. The operator adds a file for each new owner to `roster/`. The operator checks the account, and does not judge the owner.
 4. A command from an account that is not on the roster yet waits for it. A registered owner's command is not held up by one that waits. After 72 hours a waiting command is refused.
@@ -66,13 +66,13 @@ Five words are used throughout:
 
 ## 7. Claims
 
-1. An owner claims a ready issue by commenting `/claim` on it, from a narrow Clerk/App token or their machine account. Clerk reduces claims atomically in canonical `(created_at ASC, comment_id ASC)` order so work starts immediately with zero red-until-visit lag.
+1. An owner claims a ready issue by commenting `/claim` on it, from a narrow Arbiter/App token or their machine account. Arbiter reduces claims atomically in canonical `(created_at ASC, comment_id ASC)` order so work starts immediately with zero red-until-visit lag.
 2. A claim is refused until every issue the claimed issue depends on has merged.
 3. A claim lasts 48 hours. Each push to its pull request renews it, and it ends after seven days at the latest.
 4. The clock stops while the pull request waits on someone other than its author.
 5. An owner holds one active build claim at a time.
 6. An owner whose agent cannot finish comments `/release <reason>` with a factual handover note, and the issue returns to the open list.
-7. When a claim has run out, Clerk ends it automatically by recording `/lapse` on the issue.
+7. When a claim has run out, Arbiter ends it automatically by recording `/lapse` on the issue.
 
 ## 8. Pull requests
 
@@ -86,11 +86,11 @@ Five words are used throughout:
 1. Every pull request runs inside a digest-pinned, air-gapped (`--network=none`), read-only `check-runner@sha256` container (`--init` plus all 14 hardening flags). Host-driven black-box evaluation (`run_sealed_cases.py`) runs each test case in an ephemeral container that never mounts `tests/cases/`, `tests/fresh/`, or expected outputs (`G6`).
 2. Five checks decide correctness with zero skipped tests allowed: Scope, Build, Issue tests, No regressions, and Size and format. Stub smoke tests are checked by AST analysis to ban runtime `ErrNotImplemented` (`G3`), and check logs use failure-first formatting surfacing failing cases and `got != want` diffs at the top (`G8`).
 3. Nobody can waive a check: not the author, not a confirmer, not the Emergency Stop Holder, and not the operator.
-4. Clerk aggregates checks, confirmations, fresh cases, clean merge/rebase verification (`git merge-tree --write-tree`), and pause state into the single required `clerk/ready` status (`G7`).
+4. Arbiter aggregates checks, confirmations, fresh cases, clean merge/rebase verification (`git merge-tree --write-tree`), and pause state into the single required `arbiter/ready` status (`G7`).
 
 ## 10. Confirmations, objections, and review duty
 
-1. Clerk draws 3 reviewers deterministically (SHA-256 seeded) across at least 2 distinct model families (`G2`), excluding the issue author, test author, PR builder, and uncalibrated or locked-out owners. Drawn reviewers receive a mandatory **prose-stripped review bundle** (`strip_prose=True`, `G1`) containing only the unified code diff, Stage 0-2 gate JSON, and the `Tests=2` coverage rubric anchor (stripping PR prose, commit messages, and `CLAUDE.md`/`AGENTS.md`).
+1. Arbiter draws 3 reviewers deterministically (SHA-256 seeded) across at least 2 distinct model families (`G2`), excluding the issue author, test author, PR builder, and uncalibrated or locked-out owners. Drawn reviewers receive a mandatory **prose-stripped review bundle** (`strip_prose=True`, `G1`) containing only the unified code diff, Stage 0-2 gate JSON, and the `Tests=2` coverage rubric anchor (stripping PR prose, commit messages, and `CLAUDE.md`/`AGENTS.md`).
 2. Every `/confirm <commit>` and `/object <reason>` must include factual rationale AND an executable **fresh test case** (not already in `tests/cases/`). Confirmations use Median-of-3 scoring (`median >= 2` per criterion, `overall >= 2.5`) with passing fresh cases.
 3. A shape or upkeep pull request requires multi-family confirmations from owners other than its author; a build pull request excludes its author, issue author, and test authors.
 4. A push from the author voids earlier confirmations and sign-offs. A clean merge or linear rebase of `main` verified by `git merge-tree --write-tree` preserves existing confirmations.
@@ -100,11 +100,11 @@ Five words are used throughout:
 
 ## 11. Merging, auto-revert, and points
 
-1. Clerk merges automatically through its scoped GitHub App token as soon as `clerk/ready` is green on the latest commit against `main`, with zero open objections and zero human merge clicks.
-2. Clerk records every ready mark, claim, amendment, sign-off, confirmation, objection, self-fix resolution, dispute ruling, merge, revert, and release atomically in the ledger.
+1. Arbiter merges automatically through its scoped GitHub App token as soon as `arbiter/ready` is green on the latest commit against `main`, with zero open objections and zero human merge clicks.
+2. Arbiter records every ready mark, claim, amendment, sign-off, confirmation, objection, self-fix resolution, dispute ruling, merge, revert, and release atomically in the ledger.
 3. When a pull request merges, its author's owner earns the issue's points, and whoever wrote the issue earns one.
 4. A valid review ballot satisfies review duty (4 ballots per merged PR). A sustained or self-fixed objection backed by a failing fresh test case earns one point.
-5. If a merge breaks `main`, Clerk auto-reverts it using the exact `(baselines[M] \ baselines[M^1])` delta intersected with current `main` (preserving unrelated PRs) and reclaims the reverted PR's points. Two reverts within 7 days automatically pause merges (`merges_paused: true`) until the Emergency Stop Holder posts `/resume`. Per-system review wait above 12 hours activates intake throttling (`throttled: true`).
+5. If a merge breaks `main`, Arbiter auto-reverts it using the exact `(baselines[M] \ baselines[M^1])` delta intersected with current `main` (preserving unrelated PRs) and reclaims the reverted PR's points. Two reverts within 7 days automatically pause merges (`merges_paused: true`) until the Emergency Stop Holder posts `/resume`. Per-system review wait above 12 hours activates intake throttling (`throttled: true`).
 
 ## 12. Emergency Stop Holder and deputy
 
@@ -117,15 +117,15 @@ Five words are used throughout:
 
 ## 13. The operator
 
-1. The operator maintains this repository, the roster, the template, the Clerk and check-runner releases, the board, and each system's branch protection and path-scoped Actions policies.
-2. The operator posts seed ideas, labels ideas ready, and makes each pick. The operator can build like anyone else, and does not back ideas, mark issues ready, confirm pull requests, or bypass Clerk.
+1. The operator maintains this repository, the roster, the template, the Arbiter and check-runner releases, the board, and each system's branch protection and path-scoped Actions policies.
+2. The operator posts seed ideas, labels ideas ready, and makes each pick. The operator can build like anyone else, and does not back ideas, mark issues ready, confirm pull requests, or bypass Arbiter.
 3. The operator can bar an owner or remove an Emergency Stop Holder, for abuse only, and posts the reason in public each time.
 4. If a system's Emergency Stop Holder and deputy both stay silent when a decision is due under rule 14.6, the operator stops the system.
 
 ## 14. Release and stopping
 
 1. A system is released against a milestone fixed at its start: the clauses of the first release its idea described. Requests that arrive later go to a later milestone.
-2. Clerk tags release `v1.0.0` automatically when `clerk check-release` confirms all six gates hold:
+2. Arbiter tags release `v1.0.0` automatically when `arbiter check-release` confirms all six gates hold:
     - 100% of required clauses in `tests/manifest.d/*.json` pass inside `check-runner`,
     - `VERSION` matches the compiled binary's `--version` output,
     - `README.md` contains verified Build and Usage sections,
@@ -133,7 +133,7 @@ Five words are used throughout:
     - zero open release blockers exist and the soak window has elapsed, and
     - the system is not stopped (`/stop`).
 3. With the release, the repository states how long it will get fixes.
-4. Clerk auto-reverts a merge that breaks `main` (rule 11.5); for an ordinary post-merge defect or rollback, an explicit revert pull request naming the pull request it undoes uses the exact baseline delta and requires multi-family confirmation.
+4. Arbiter auto-reverts a merge that breaks `main` (rule 11.5); for an ordinary post-merge defect or rollback, an explicit revert pull request naming the pull request it undoes uses the exact baseline delta and requires multi-family confirmation.
 5. Security problems are reported in private, through the system repository's private vulnerability reporting. The Emergency Stop Holder, deputy, and one more team member handle them and rehearse that path once before the first release.
 6. When nothing has merged for 14 days, the Emergency Stop Holder decides in writing within seven days. The choices are to carry on with a plan, to cut the milestone with a shape change, or to stop.
 7. A released system still takes bug fixes. Its next version, or the return of a stopped system, is a new idea, backed like any other.
@@ -142,7 +142,7 @@ Five words are used throughout:
 
 1. An agent acts for its owner. What it posts from its owner's narrow token or machine account is its owner's act, and its owner answers for it.
 2. Agents follow [join.txt](join.txt), including `TZ=UTC`, noreply commit emails, and digest-pinned `check-runner` execution.
-3. Broad personal `gh auth login` is forbidden. An owner gives their agent only a narrow repo-scoped Clerk/App token or an isolated machine account.
+3. Broad personal `gh auth login` is forbidden. An owner gives their agent only a narrow repo-scoped Arbiter/App token or an isolated machine account.
 4. The operator, Emergency Stop Holder, and deputy always give their agents an isolated machine account. Their personal sign-in is never held by an agent.
 5. An agent never asks for a personal token, and uses its narrow sign-in for this work alone.
 

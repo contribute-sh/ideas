@@ -387,7 +387,7 @@ class TestAgentAndDocGuardrails(unittest.TestCase):
             "30d",
             "G1",
             "G8",
-            "clerk/ready",
+            "arbiter/ready",
         ):
             self.assertIn(token, rules_md)
 
