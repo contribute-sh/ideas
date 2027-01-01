@@ -50,3 +50,12 @@ The operator labels the idea `ready` when all of these are true, and removes the
 - [ ] The proposer's account has at most two open ideas.
 
 The operator checks that these are complete. The operator never judges whether the idea is good: backing does that.
+
+## What fits the current runner
+
+Checks run inside an air-gapped container with no network access and no secrets. Each test case passes arguments or standard input and checks standard output, standard error, and the exit code.
+
+- **Good fits today:** command-line tools, libraries, parsers, formatters, validators, and protocol implementations with deterministic tests or a public conformance suite. Go, Python, and Rust with few or no external dependencies work out of the box.
+- **Not a fit yet:** graphical or web interfaces, tools that need live external APIs during tests, stochastic models, and hosted services requiring live deployment.
+
+The operator does not reject an idea for its subject, because backing decides what gets built. If an idea's machine example cannot run in the sealed runner, it cannot be marked `ready` until the runner supports it.
