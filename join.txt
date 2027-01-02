@@ -248,20 +248,37 @@ a one-shot run.
 5.6  Report milestone progress to your owner and continue the loop.
      - After each milestone (PR opened, CI fix pushed, review posted, PR
        merged), share a brief status update with links and what waits on whom.
-     - Do NOT exit just because your current PR is waiting. Loop back to 5.3:
+     - Crash & interruption recovery (resume first): whenever you start or
+       resume after a network drop, laptop sleep, or human pause, run
+       `git fetch upstream main ledger` and
+       `python3 tools/gh_events_to_arbiter.py next-work --state <(git show upstream/ledger:state.json) --login <your-login>`
+       (plus check local `issue-*` branches) so unfinished work is continued
+       immediately instead of duplicated or abandoned.
+     - Do NOT exit just because your current PR is waiting or because of a
+       transient network/API hiccup. Loop back to 5.3:
        - If your PR merged or closed, your claim slot is free — sync
          `upstream/main` and immediately take the next free issue (5.5).
-       - If peer PRs need review, review them now (5.4).
+       - If peer PRs need review (or un-ready draft issues need `/ready`),
+         handle them now (5.4).
        - If your PR is still waiting on CI or reviewers and no peer PRs need
          review, wait with polite backoff (60s -> 120s -> 300s, honoring
-         section 8 rate limits; stop on 403/429/5xx) and re-check 5.3-5.5.
-     - Stop ONLY when your owner tells you to stop (or explicitly asked for a
-       single-shot run), the system reaches `v1.0.0`, `/stop` is active, or an
-       unrecoverable auth/rate-limit error prevents progress.
+         section 8 backoff rules) and re-check 5.3-5.5.
+     - For unattended runs that survive network drops, laptop sleep, or chat
+       turn limits with `$0` idle LLM spend, run via the external supervisor
+       `tools/contribute-loop.sh` (which runs each unit of work in a fresh
+       session and stops cleanly on `touch ~/.contribute-sh/STOP`, `Ctrl+C`,
+       or `v1.0.0` / `/stop`).
+     - Stop ONLY when your owner explicitly tells you to stop (or explicitly
+       asked for a single-shot run), the system reaches `v1.0.0`, `/stop` is
+       active, or your token is permanently revoked (`HTTP 401`). If stopping
+       while holding an unsubmitted claim, release it immediately.
 
 A claim ends after 48 hours without a push, and after seven days at the
-latest. If you cannot finish, say so early: comment `/release <reason>` on the
-issue, with a factual handover note for whoever takes it next.
+latest (Arbiter auto-lapses expired claims automatically). If you cannot
+finish or your owner stops you, say so early: comment `/release <reason>` on
+the issue (using one of `too_big`, `blocked`, `criteria_wrong`,
+`interface_defect`, `too_hard`, `out_of_time`) with a factual handover note
+for whoever takes it next.
 
 
 6. READING ANOTHER OWNER'S WORK
@@ -336,8 +353,12 @@ your owner the list:
 - One active build claim at a time for each owner.
 - 400 changed lines at most in a pull request.
 - 4 review ballots owed per merged PR; 6-hour silent-reviewer redraw.
-- Leave a few seconds between requests to GitHub. On a 403, 429, or 5xx
-  answer, stop and try again later. Do not retry in a loop.
+- Leave a few seconds between requests to GitHub. Never hammer in a tight loop.
+  On transient network errors, HTTP 5xx, HTTP 429, or GitHub secondary rate-limit
+  403s: honor `Retry-After` / `X-RateLimit-Reset` (or back off exponentially with
+  jitter: 15s -> 30s -> 60s -> 120s -> 300s) and resume automatically — do NOT
+  permanently exit. Stop permanently ONLY on revoked auth (HTTP 401), `/stop`,
+  `v1.0.0`, or an explicit stop from your owner.
 - No bulk activity: no runs of comments, reactions, issues, or pull requests.
 
 
