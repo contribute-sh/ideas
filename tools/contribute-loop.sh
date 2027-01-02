@@ -513,13 +513,34 @@ github_poll_next() {
   fi
 
   local next_json="$STATE_DIR/.gh_next.json"
-  if [[ -f "$repo_dir/tools/gh_events_to_arbiter.py" ]]; then
-    python3 "$repo_dir/tools/gh_events_to_arbiter.py" next-work \
+  local bridge_dir="$STATE_DIR/.bridge_main"
+  local bridge_script=""
+  mkdir -p "$bridge_dir"
+  if git -C "$repo_dir" show "${system_remote}/main:tools/gh_events_to_arbiter.py" > "$bridge_dir/gh_events_to_arbiter.py" 2>/dev/null; then
+    git -C "$repo_dir" show "${system_remote}/main:tools/common.py" > "$bridge_dir/common.py" 2>/dev/null || true
+    bridge_script="$bridge_dir/gh_events_to_arbiter.py"
+  elif [[ -f "$repo_dir/tools/gh_events_to_arbiter.py" ]]; then
+    bridge_script="$repo_dir/tools/gh_events_to_arbiter.py"
+  fi
+
+  if [[ -n "$bridge_script" ]]; then
+    local nw_err="$STATE_DIR/.gh_next.err"
+    local nw_rc=0
+    python3 "$bridge_script" next-work \
       --state "$state_tmp" \
       --owner-id "${owner_id:-0}" \
       --login "${login:-}" \
       --pr-checks "$pr_checks_tmp" \
-      --out "$next_json" || echo '{"action":"wait","stop_loop":false,"retry_after_sec":60,"reason":"next-work error"}' > "$next_json"
+      --out "$next_json" 2>"$nw_err" || nw_rc=$?
+    if [[ "$nw_rc" -ne 0 ]]; then
+      if [[ "$nw_rc" -eq 2 ]] && grep -qi "invalid choice.*next-work\|unrecognized arguments" "$nw_err" 2>/dev/null; then
+        log "Routing helper does not support next-work yet; falling back to standard join.txt pass."
+        echo '{"action":"claim_issue","stop_loop":false,"retry_after_sec":15,"reason":"legacy bridge lacks next-work; run standard join.txt pass"}' > "$next_json"
+      else
+        log "next-work helper failed (exit $nw_rc); retrying in 60s."
+        echo '{"action":"wait","stop_loop":false,"retry_after_sec":60,"reason":"next-work error"}' > "$next_json"
+      fi
+    fi
   else
     echo '{"action":"claim_issue","stop_loop":false,"retry_after_sec":15,"reason":"run standard join.txt pass"}' > "$next_json"
   fi
