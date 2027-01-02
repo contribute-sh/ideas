@@ -289,9 +289,33 @@ relay_poll_next() {
     "$RELAY_URL/v1/next" 2>/dev/null || echo "000")"
 
   if [[ "$http_code" == "401" ]]; then
-    log "FATAL: Relay token rejected (HTTP 401 — revoked or invalid). Stopping supervisor cleanly."
-    save_state "stopped" "token_revoked_401" ""
-    exit 0
+    local auth_terminal
+    auth_terminal="$(python3 - "$body_file" <<'PY' 2>/dev/null || echo "1"
+import json, sys
+try:
+    doc = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    print("0"); sys.exit(0)
+if doc.get("retryable") is True or doc.get("code") == "AUTH_BACKEND_UNAVAILABLE" or str(doc.get("error") or "").strip() == "Authentication failed.":
+    print("0")
+else:
+    print("1")
+PY
+    )"
+    if [[ "$auth_terminal" == "1" ]]; then
+      log "FATAL: Relay token rejected (HTTP 401 — revoked or invalid). Stopping supervisor cleanly."
+      save_state "stopped" "token_revoked_401" ""
+      exit 0
+    fi
+    CONSECUTIVE_ERRORS=$((CONSECUTIVE_ERRORS + 1))
+    local retry_hdr
+    retry_hdr="$(awk 'BEGIN{IGNORECASE=1}/^Retry-After:/{gsub(/\r/,""); print $2; exit}' "$hdr_file" 2>/dev/null || echo "0")"
+    local wait_s
+    wait_s="$(compute_backoff "$CONSECUTIVE_ERRORS" "${retry_hdr:-0}")"
+    log "Transient auth backend error (HTTP 401 retryable, streak=$CONSECUTIVE_ERRORS). Waiting ${wait_s}s and retrying..."
+    save_state "backoff" "auth_backend_retryable" "$ACTIVE_PRE_PR_ISSUE"
+    sleep_interruptible "$wait_s" || return 10
+    return 1
   fi
 
   if [[ "$http_code" == "000" || "$http_code" == "429" || "$http_code" =~ ^5 ]]; then
@@ -326,11 +350,11 @@ action = str(doc.get("action") or "wait")
 stop_loop = "1" if doc.get("stopLoop") else "0"
 retry_after = int(doc.get("retryAfterSec") or 60)
 hb_sec = int(doc.get("heartbeatIntervalSec") or 0)
-reason = str(doc.get("reason") or "").replace("\n", " ")
+reason = str(doc.get("reason") or "").replace("\n", " ").replace("\x1f", " ")
 target = doc.get("target") or {}
 issue_num = str(target.get("issueNumber") or "")
 pr_num = str(target.get("prNumber") or "")
-print(f"{action}\t{stop_loop}\t{retry_after}\t{hb_sec}\t{issue_num}\t{pr_num}\t{reason}")
+print("\x1f".join([action, stop_loop, str(retry_after), str(hb_sec), issue_num, pr_num, reason]))
 PY
   )" || {
     log "Failed to parse /v1/next JSON; retrying in 15s..."
@@ -339,7 +363,7 @@ PY
   }
 
   local action stop_loop retry_after hb_sec issue_num pr_num reason
-  IFS=$'\t' read -r action stop_loop retry_after hb_sec issue_num pr_num reason <<< "$parsed"
+  IFS=$'\x1f' read -r action stop_loop retry_after hb_sec issue_num pr_num reason <<< "$parsed"
   save_state "$action" "$reason" "$issue_num"
 
   if [[ "$stop_loop" == "1" || "$action" == "stop" ]]; then
@@ -504,11 +528,12 @@ github_poll_next() {
   parsed="$(python3 - "$next_json" <<'PY'
 import json, sys
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
-print(f"{doc.get('action','wait')}\t{1 if doc.get('stop_loop') else 0}\t{int(doc.get('retry_after_sec') or 60)}\t{str(doc.get('reason','')).replace(chr(10),' ')}")
+reason = str(doc.get("reason") or "").replace("\n", " ").replace("\x1f", " ")
+print("\x1f".join([str(doc.get("action") or "wait"), "1" if doc.get("stop_loop") else "0", str(int(doc.get("retry_after_sec") or 60)), reason]))
 PY
   )"
   local action stop_loop retry_after reason
-  IFS=$'\t' read -r action stop_loop retry_after reason <<< "$parsed"
+  IFS=$'\x1f' read -r action stop_loop retry_after reason <<< "$parsed"
   save_state "$action" "$reason" ""
 
   if [[ "$stop_loop" == "1" || "$action" == "stop" ]]; then
