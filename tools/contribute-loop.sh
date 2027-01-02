@@ -425,18 +425,34 @@ github_poll_next() {
     fi
   fi
 
-  if ! git -C "$repo_dir" fetch --quiet origin main ledger 2>/dev/null; then
+  local system_remote="origin"
+  if git -C "$repo_dir" remote get-url upstream >/dev/null 2>&1; then
+    system_remote="upstream"
+  else
+    local origin_url="" origin_lc="" repo_lc=""
+    origin_url="$(git -C "$repo_dir" remote get-url origin 2>/dev/null || true)"
+    origin_lc="$(printf '%s' "${origin_url%.git}" | tr '[:upper:]' '[:lower:]')"
+    repo_lc="$(printf '%s' "$SYSTEM_REPO" | tr '[:upper:]' '[:lower:]')"
+    if [[ -n "$origin_lc" && "$origin_lc" != *"github.com/${repo_lc}" && "$origin_lc" != *"github.com:${repo_lc}" ]]; then
+      git -C "$repo_dir" remote add upstream "https://github.com/${SYSTEM_REPO}.git" 2>/dev/null || true
+      if git -C "$repo_dir" remote get-url upstream >/dev/null 2>&1; then
+        system_remote="upstream"
+      fi
+    fi
+  fi
+
+  if ! git -C "$repo_dir" fetch --quiet "$system_remote" main ledger 2>/dev/null; then
     CONSECUTIVE_ERRORS=$((CONSECUTIVE_ERRORS + 1))
     local wait_s
     wait_s="$(compute_backoff "$CONSECUTIVE_ERRORS" 10)"
-    log "Transient git fetch error for $SYSTEM_REPO; retrying in ${wait_s}s..."
+    log "Transient git fetch error for $SYSTEM_REPO (remote=$system_remote); retrying in ${wait_s}s..."
     sleep_interruptible "$wait_s" || return 10
     return 1
   fi
   CONSECUTIVE_ERRORS=0
 
   local state_tmp="$STATE_DIR/.ledger_state.json"
-  git -C "$repo_dir" show origin/ledger:state.json > "$state_tmp" 2>/dev/null || echo '{}' > "$state_tmp"
+  git -C "$repo_dir" show "${system_remote}/ledger:state.json" > "$state_tmp" 2>/dev/null || echo '{}' > "$state_tmp"
 
   local owner_id="" login=""
   local pr_checks_tmp="$STATE_DIR/.gh_pr_checks.json"
