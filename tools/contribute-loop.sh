@@ -99,6 +99,7 @@ PY
 
 stop_heartbeat_sidecar() {
   if [[ -n "$HEARTBEAT_PID" ]]; then
+    pkill -TERM -P "$HEARTBEAT_PID" 2>/dev/null || true
     kill "$HEARTBEAT_PID" 2>/dev/null || true
     wait "$HEARTBEAT_PID" 2>/dev/null || true
     HEARTBEAT_PID=""
@@ -107,8 +108,16 @@ stop_heartbeat_sidecar() {
 
 start_heartbeat_sidecar() {
   local issue_num="$1"
+  local immediate="${2:-0}"
   stop_heartbeat_sidecar
   [[ "$MODE" == "relay" && -n "$RELAY_TOKEN" && -n "$issue_num" ]] || return 0
+  if [[ "$immediate" == "1" && ! -f "$STOP_FILE" ]]; then
+    curl -fsS --max-time 20 -X POST "$RELAY_URL/v1/heartbeat" \
+      -H "Authorization: Bearer $RELAY_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d "{\"issueNumber\": ${issue_num}, \"status\": \"resuming\", \"note\": \"supervisor_resume_keepalive\"}" \
+      >/dev/null 2>&1 || true
+  fi
   (
     while true; do
       sleep "$HEARTBEAT_SEC"
@@ -404,10 +413,10 @@ PY
   directive_json="$(cat "$body_file")"
   if [[ "$action" == "resume_claim" ]]; then
     ACTIVE_PRE_PR_ISSUE="$issue_num"
-    start_heartbeat_sidecar "$issue_num"
+    start_heartbeat_sidecar "$issue_num" 1
   elif [[ "$action" == "claim_issue" ]]; then
     ACTIVE_PRE_PR_ISSUE="$issue_num"
-    start_heartbeat_sidecar "$issue_num"
+    start_heartbeat_sidecar "$issue_num" 0
   else
     ACTIVE_PRE_PR_ISSUE=""
   fi
@@ -444,14 +453,14 @@ EOF
     save_state "stopped" "stop_file" ""
     exit 0
   fi
-  ACTIVE_PRE_PR_ISSUE=""
 
   if [[ "$ONCE" == "1" ]]; then
     log "ONCE=1 set; exiting after single supervised turn."
     exit 0
   fi
 
-  # Brief 5s breather before polling /v1/next for the very next unit of work
+  # Retain ACTIVE_PRE_PR_ISSUE across the post-turn breather and any transient next-poll retries
+  # until a subsequent /v1/next directive confirms the claim was submitted/cleared (onlyIfNoPr guards release).
   sleep_interruptible 5 || return 10
   return 0
 }
