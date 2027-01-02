@@ -147,12 +147,12 @@ release_active_pre_pr_claim() {
 
 terminate_agent_process() {
   if [[ -n "$AGENT_PID" ]]; then
-    kill -TERM "$AGENT_PID" 2>/dev/null || true
     pkill -TERM -P "$AGENT_PID" 2>/dev/null || true
+    kill -TERM "$AGENT_PID" 2>/dev/null || true
     sleep 0.2 2>/dev/null || sleep 1
+    pkill -KILL -P "$AGENT_PID" 2>/dev/null || true
     if kill -0 "$AGENT_PID" 2>/dev/null; then
       kill -KILL "$AGENT_PID" 2>/dev/null || true
-      pkill -KILL -P "$AGENT_PID" 2>/dev/null || true
     fi
     wait "$AGENT_PID" 2>/dev/null || true
     AGENT_PID=""
@@ -263,21 +263,41 @@ run_agent_turn() {
       codex) codex exec --sandbox danger-full-access --skip-git-repo-check "$prompt" & ;;
       opencode) opencode run --auto "$prompt" & ;;
       agy) agy -p "$prompt" --dangerously-skip-permissions & ;;
-      custom) CONTRIBUTE_PROMPT="$prompt" bash -lc "$AGENT_CMD" <<< "$prompt" & ;;
+      custom)
+        if [[ -z "$AGENT_CMD" ]]; then
+          log "ERROR: AGENT_CLI=custom requires AGENT_CMD to be set."
+          return 2
+        fi
+        CONTRIBUTE_PROMPT="$prompt" bash -lc "$AGENT_CMD" <<< "$prompt" &
+        ;;
       *) log "ERROR: Unknown AGENT_CLI='$cli'"; return 2 ;;
     esac
   fi
 
   AGENT_PID=$!
+  local started_ep timed_out=0
+  started_ep="$(date -u +%s)"
   while kill -0 "$AGENT_PID" 2>/dev/null; do
     if [[ -f "$STOP_FILE" || "$SHUTTING_DOWN" -eq 1 ]]; then
       log "Explicit stop detected mid-turn; terminating agent process..."
       terminate_agent_process
       return 130
     fi
+    if [[ "$TASK_TIMEOUT_SEC" =~ ^[0-9]+$ && "$TASK_TIMEOUT_SEC" -gt 0 ]]; then
+      local elapsed=$(( $(date -u +%s) - started_ep ))
+      if [[ "$elapsed" -ge "$TASK_TIMEOUT_SEC" ]]; then
+        terminate_agent_process
+        timed_out=1
+        break
+      fi
+    fi
     sleep 1
   done
-  wait "$AGENT_PID" || rc=$?
+  if [[ "$timed_out" -eq 1 ]]; then
+    rc=124
+  else
+    wait "$AGENT_PID" || rc=$?
+  fi
   AGENT_PID=""
   if [[ "$rc" -eq 124 || "$rc" -eq 137 ]]; then
     log "Agent turn hit wall-clock timeout (${TASK_TIMEOUT_SEC}s); will reconcile state and resume on next cycle."
