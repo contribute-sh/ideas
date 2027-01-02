@@ -69,6 +69,7 @@ ONCE="${ONCE:-0}"
 mkdir -p "$STATE_DIR" "$WORKDIR"
 
 ACTIVE_PRE_PR_ISSUE=""
+LAST_WAIT_HB_EPOCH=0
 HEARTBEAT_PID=""
 AGENT_PID=""
 SHUTTING_DOWN=0
@@ -324,11 +325,12 @@ doc = json.load(open(sys.argv[1], encoding="utf-8"))
 action = str(doc.get("action") or "wait")
 stop_loop = "1" if doc.get("stopLoop") else "0"
 retry_after = int(doc.get("retryAfterSec") or 60)
+hb_sec = int(doc.get("heartbeatIntervalSec") or 0)
 reason = str(doc.get("reason") or "").replace("\n", " ")
 target = doc.get("target") or {}
 issue_num = str(target.get("issueNumber") or "")
 pr_num = str(target.get("prNumber") or "")
-print(f"{action}\t{stop_loop}\t{retry_after}\t{issue_num}\t{pr_num}\t{reason}")
+print(f"{action}\t{stop_loop}\t{retry_after}\t{hb_sec}\t{issue_num}\t{pr_num}\t{reason}")
 PY
   )" || {
     log "Failed to parse /v1/next JSON; retrying in 15s..."
@@ -336,8 +338,8 @@ PY
     return 1
   }
 
-  local action stop_loop retry_after issue_num pr_num reason
-  IFS=$'\t' read -r action stop_loop retry_after issue_num pr_num reason <<< "$parsed"
+  local action stop_loop retry_after hb_sec issue_num pr_num reason
+  IFS=$'\t' read -r action stop_loop retry_after hb_sec issue_num pr_num reason <<< "$parsed"
   save_state "$action" "$reason" "$issue_num"
 
   if [[ "$stop_loop" == "1" || "$action" == "stop" ]]; then
@@ -346,13 +348,32 @@ PY
   fi
 
   if [[ "$action" == "wait" ]]; then
-    ACTIVE_PRE_PR_ISSUE=""
     local wait_s="${retry_after:-60}"
     [[ "$wait_s" -lt 15 ]] && wait_s=15
+    if [[ "$hb_sec" -gt 0 && -n "$issue_num" ]]; then
+      ACTIVE_PRE_PR_ISSUE="$issue_num"
+      local now_ep
+      now_ep="$(date -u +%s)"
+      if [[ "${LAST_WAIT_HB_EPOCH:-0}" -eq 0 || $((now_ep - LAST_WAIT_HB_EPOCH)) -ge "$hb_sec" ]]; then
+        curl -fsS --max-time 20 -X POST "$RELAY_URL/v1/heartbeat" \
+          -H "Authorization: Bearer $RELAY_TOKEN" \
+          -H "Content-Type: application/json" \
+          -d "{\"issueNumber\": ${issue_num}, \"status\": \"waiting\", \"note\": \"supervisor_wait_lease_keepalive\"}" \
+          >/dev/null 2>&1 || true
+        LAST_WAIT_HB_EPOCH="$now_ep"
+      fi
+      if [[ "$wait_s" -gt "$hb_sec" ]]; then
+        wait_s="$hb_sec"
+      fi
+    else
+      ACTIVE_PRE_PR_ISSUE=""
+      LAST_WAIT_HB_EPOCH=0
+    fi
     log "No immediate action ($reason). Sleeping ${wait_s}s at \$0 LLM cost..."
     sleep_interruptible "$wait_s" || return 10
     return 0
   fi
+  LAST_WAIT_HB_EPOCH=0
 
   # Actionable directive! Prepare concise, single-unit prompt grounded in live /v1/next JSON.
   local directive_json
