@@ -129,9 +129,23 @@ release_active_pre_pr_claim() {
     curl -fsS --max-time 20 -X POST "$RELAY_URL/v1/issues/${ACTIVE_PRE_PR_ISSUE}/release" \
       -H "Authorization: Bearer $RELAY_TOKEN" \
       -H "Content-Type: application/json" \
-      -d "{\"reason\": \"${reason}\", \"note\": \"supervisor_graceful_stop\"}" \
+      -d "{\"reason\": \"${reason}\", \"note\": \"supervisor_graceful_stop\", \"onlyIfNoPr\": true}" \
       >/dev/null 2>&1 || true
     ACTIVE_PRE_PR_ISSUE=""
+  fi
+}
+
+terminate_agent_process() {
+  if [[ -n "$AGENT_PID" ]]; then
+    kill -TERM "$AGENT_PID" 2>/dev/null || true
+    pkill -TERM -P "$AGENT_PID" 2>/dev/null || true
+    sleep 0.2 2>/dev/null || sleep 1
+    if kill -0 "$AGENT_PID" 2>/dev/null; then
+      kill -KILL "$AGENT_PID" 2>/dev/null || true
+      pkill -KILL -P "$AGENT_PID" 2>/dev/null || true
+    fi
+    wait "$AGENT_PID" 2>/dev/null || true
+    AGENT_PID=""
   fi
 }
 
@@ -142,12 +156,7 @@ handle_signal() {
   SHUTTING_DOWN=1
   log "Received explicit stop signal. Cleaning up..."
   stop_heartbeat_sidecar
-  if [[ -n "$AGENT_PID" ]]; then
-    pkill -TERM -P "$AGENT_PID" 2>/dev/null || true
-    kill -TERM "$AGENT_PID" 2>/dev/null || true
-    wait "$AGENT_PID" 2>/dev/null || true
-    AGENT_PID=""
-  fi
+  terminate_agent_process
   release_active_pre_pr_claim "owner_stopped"
   save_state "stopped" "human_signal" ""
   log "Stopped cleanly."
@@ -250,6 +259,14 @@ run_agent_turn() {
   fi
 
   AGENT_PID=$!
+  while kill -0 "$AGENT_PID" 2>/dev/null; do
+    if [[ -f "$STOP_FILE" || "$SHUTTING_DOWN" -eq 1 ]]; then
+      log "Explicit stop detected mid-turn; terminating agent process..."
+      terminate_agent_process
+      return 130
+    fi
+    sleep 1
+  done
   wait "$AGENT_PID" || rc=$?
   AGENT_PID=""
   if [[ "$rc" -eq 124 || "$rc" -eq 137 ]]; then
@@ -367,7 +384,7 @@ ${directive_json}
 Rules:
 - If action is claim_issue: POST /v1/issues/${issue_num}/claim first, then build strictly within allowedFiles (<=400 lines), run tests locally, dryRun=true submit check, then dryRun=false submit.
 - If action is resume_claim: do NOT re-claim a different issue; inspect ${WORKDIR} for partial edits on issue #${issue_num}, finish, test locally, and POST /v1/issues/${issue_num}/submit.
-- If action is fix_objection, fix_ci, or rebase_pr: inspect PR #${pr_num} feedback/diffs, fix locally on latest main, verify tests, and re-POST /v1/issues/${issue_num}/submit.
+- If action is fix_objection, fix_ci, or rebase_pr: inspect PR #${pr_num} feedback/diffs, fix locally on latest main, verify tests, and re-POST /v1/issues/${issue_num}/submit (include "syncBase": true and all changed files when action is rebase_pr).
 - On transient network/429/5xx errors, retry with backoff — do NOT give up silently. If truly impossible (spec defect/too big), call POST /v1/issues/${issue_num}/release with a canonical reason.
 EOF
 )
@@ -376,6 +393,12 @@ EOF
   RELAY_URL="$RELAY_URL" RELAY_TOKEN="$RELAY_TOKEN" run_agent_turn "$prompt" || true
   popd >/dev/null || true
   stop_heartbeat_sidecar
+  if [[ -f "$STOP_FILE" || "$SHUTTING_DOWN" -eq 1 ]]; then
+    log "Explicit stop sentinel detected ($STOP_FILE). Releasing any active pre-PR claim and exiting cleanly."
+    release_active_pre_pr_claim "owner_stopped"
+    save_state "stopped" "stop_file" ""
+    exit 0
+  fi
   ACTIVE_PRE_PR_ISSUE=""
 
   if [[ "$ONCE" == "1" ]]; then
@@ -416,9 +439,16 @@ github_poll_next() {
   git -C "$repo_dir" show origin/ledger:state.json > "$state_tmp" 2>/dev/null || echo '{}' > "$state_tmp"
 
   local owner_id="" login=""
+  local pr_checks_tmp="$STATE_DIR/.gh_pr_checks.json"
+  echo '[]' > "$pr_checks_tmp"
   if command -v gh >/dev/null 2>&1; then
     owner_id="$(gh api user --jq '.id' 2>/dev/null || true)"
     login="$(gh api user --jq '.login' 2>/dev/null || true)"
+    if [[ -n "$login" ]]; then
+      gh pr list --repo "$SYSTEM_REPO" --author "$login" --state open \
+        --json number,headRefOid,statusCheckRollup,mergeStateStatus \
+        > "$pr_checks_tmp" 2>/dev/null || echo '[]' > "$pr_checks_tmp"
+    fi
   fi
 
   local next_json="$STATE_DIR/.gh_next.json"
@@ -427,6 +457,7 @@ github_poll_next() {
       --state "$state_tmp" \
       --owner-id "${owner_id:-0}" \
       --login "${login:-}" \
+      --pr-checks "$pr_checks_tmp" \
       --out "$next_json" || echo '{"action":"wait","stop_loop":false,"retry_after_sec":60,"reason":"next-work error"}' > "$next_json"
   else
     echo '{"action":"claim_issue","stop_loop":false,"retry_after_sec":15,"reason":"run standard join.txt pass"}' > "$next_json"
@@ -475,6 +506,11 @@ EOF
   pushd "$repo_dir" >/dev/null || true
   run_agent_turn "$prompt" || true
   popd >/dev/null || true
+  if [[ -f "$STOP_FILE" || "$SHUTTING_DOWN" -eq 1 ]]; then
+    log "Explicit stop sentinel detected ($STOP_FILE). Exiting cleanly."
+    save_state "stopped" "stop_file" ""
+    exit 0
+  fi
 
   if [[ "$ONCE" == "1" ]]; then
     log "ONCE=1 set; exiting after single supervised turn."
