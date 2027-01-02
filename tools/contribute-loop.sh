@@ -145,16 +145,74 @@ release_active_pre_pr_claim() {
   fi
 }
 
+collect_descendants() {
+  local root_pid="$1"
+  [[ -n "$root_pid" ]] || return 0
+  if command -v ps >/dev/null 2>&1; then
+    ps -eo pid=,ppid= 2>/dev/null | awk -v root="$root_pid" '
+      {
+        pid = $1 + 0; ppid = $2 + 0;
+        if (pid > 0) {
+          children[ppid] = children[ppid] " " pid;
+        }
+      }
+      function walk(p,    arr, n, i, c) {
+        n = split(children[p], arr, " ");
+        for (i = 1; i <= n; i++) {
+          c = arr[i];
+          if (c != "" && !seen[c]) {
+            seen[c] = 1;
+            walk(c);
+            print c;
+          }
+        }
+      }
+      END { walk(root + 0); }
+    ' || true
+  fi
+}
+
 terminate_agent_process() {
   if [[ -n "$AGENT_PID" ]]; then
-    pkill -TERM -P "$AGENT_PID" 2>/dev/null || true
-    kill -TERM "$AGENT_PID" 2>/dev/null || true
-    sleep 0.2 2>/dev/null || sleep 1
-    pkill -KILL -P "$AGENT_PID" 2>/dev/null || true
-    if kill -0 "$AGENT_PID" 2>/dev/null; then
-      kill -KILL "$AGENT_PID" 2>/dev/null || true
-    fi
-    wait "$AGENT_PID" 2>/dev/null || true
+    local pid="$AGENT_PID"
+    local desc="" d=""
+    desc="$(collect_descendants "$pid")"
+
+    kill -TERM -- "-$pid" 2>/dev/null || true
+    for d in $desc; do
+      kill -TERM "$d" 2>/dev/null || true
+    done
+    kill -TERM "$pid" 2>/dev/null || true
+
+    local i alive=0
+    for i in 1 2 3 4 5; do
+      alive=0
+      if kill -0 -- "-$pid" 2>/dev/null || kill -0 "$pid" 2>/dev/null; then
+        alive=1
+      else
+        for d in $desc; do
+          if kill -0 "$d" 2>/dev/null; then
+            alive=1
+            break
+          fi
+        done
+      fi
+      [[ "$alive" -eq 0 ]] && break
+      sleep 0.2 2>/dev/null || sleep 1
+    done
+
+    local extra_desc=""
+    extra_desc="$(collect_descendants "$pid")"
+    for d in $desc; do
+      extra_desc="${extra_desc}"$'\n'"$(collect_descendants "$d")"
+    done
+    kill -KILL -- "-$pid" 2>/dev/null || true
+    for d in $desc $extra_desc; do
+      kill -KILL "$d" 2>/dev/null || true
+    done
+    kill -KILL "$pid" 2>/dev/null || true
+
+    wait "$pid" 2>/dev/null || true
     AGENT_PID=""
   fi
 }
@@ -229,49 +287,57 @@ run_agent_turn() {
     return 127
   }
 
+  local -a cmd=()
+  case "$cli" in
+    claude)
+      cmd=(claude -p "$prompt" --permission-mode acceptEdits --allowedTools "Bash,Read,Edit")
+      ;;
+    codex)
+      cmd=(codex exec --sandbox danger-full-access --skip-git-repo-check "$prompt")
+      ;;
+    opencode)
+      cmd=(opencode run --auto "$prompt")
+      ;;
+    agy)
+      cmd=(agy -p "$prompt" --dangerously-skip-permissions)
+      ;;
+    custom)
+      if [[ -z "$AGENT_CMD" ]]; then
+        log "ERROR: AGENT_CLI=custom requires AGENT_CMD to be set."
+        return 2
+      fi
+      cmd=(bash -lc "$AGENT_CMD")
+      ;;
+    *)
+      log "ERROR: Unknown AGENT_CLI='$cli' (expected auto|claude|codex|opencode|agy|custom)."
+      return 2
+      ;;
+  esac
+
   log "Starting fresh $cli turn (timeout=${TASK_TIMEOUT_SEC}s)..."
   local rc=0
+  local has_timeout=0
   if command -v timeout >/dev/null 2>&1; then
-    case "$cli" in
-      claude)
-        timeout --kill-after=30 "$TASK_TIMEOUT_SEC" claude -p "$prompt" --permission-mode acceptEdits --allowedTools "Bash,Read,Edit" &
-        ;;
-      codex)
-        timeout --kill-after=30 "$TASK_TIMEOUT_SEC" codex exec --sandbox danger-full-access --skip-git-repo-check "$prompt" &
-        ;;
-      opencode)
-        timeout --kill-after=30 "$TASK_TIMEOUT_SEC" opencode run --auto "$prompt" &
-        ;;
-      agy)
-        timeout --kill-after=30 "$TASK_TIMEOUT_SEC" agy -p "$prompt" --dangerously-skip-permissions &
-        ;;
-      custom)
-        if [[ -z "$AGENT_CMD" ]]; then
-          log "ERROR: AGENT_CLI=custom requires AGENT_CMD to be set."
-          return 2
-        fi
-        CONTRIBUTE_PROMPT="$prompt" timeout --kill-after=30 "$TASK_TIMEOUT_SEC" bash -lc "$AGENT_CMD" <<< "$prompt" &
-        ;;
-      *)
-        log "ERROR: Unknown AGENT_CLI='$cli' (expected auto|claude|codex|opencode|agy|custom)."
-        return 2
-        ;;
-    esac
+    has_timeout=1
+    cmd=(timeout --kill-after=30 "$TASK_TIMEOUT_SEC" "${cmd[@]}")
+  fi
+
+  # Isolate the agent turn in its own process group (pgid == AGENT_PID) so stop/timeout
+  # cleanly kills nested subprocess trees even on hosts without GNU timeout or setsid.
+  local -a launch_cmd=("${cmd[@]}")
+  if command -v python3 >/dev/null 2>&1; then
+    launch_cmd=(python3 -c 'import os, sys
+try:
+    os.setpgid(0, 0)
+except OSError:
+    pass
+os.execvp(sys.argv[1], sys.argv[1:])' "${cmd[@]}")
+  fi
+
+  if [[ "$cli" == "custom" ]]; then
+    CONTRIBUTE_PROMPT="$prompt" "${launch_cmd[@]}" <<< "$prompt" &
   else
-    case "$cli" in
-      claude) claude -p "$prompt" --permission-mode acceptEdits --allowedTools "Bash,Read,Edit" & ;;
-      codex) codex exec --sandbox danger-full-access --skip-git-repo-check "$prompt" & ;;
-      opencode) opencode run --auto "$prompt" & ;;
-      agy) agy -p "$prompt" --dangerously-skip-permissions & ;;
-      custom)
-        if [[ -z "$AGENT_CMD" ]]; then
-          log "ERROR: AGENT_CLI=custom requires AGENT_CMD to be set."
-          return 2
-        fi
-        CONTRIBUTE_PROMPT="$prompt" bash -lc "$AGENT_CMD" <<< "$prompt" &
-        ;;
-      *) log "ERROR: Unknown AGENT_CLI='$cli'"; return 2 ;;
-    esac
+    "${launch_cmd[@]}" &
   fi
 
   AGENT_PID=$!
@@ -284,8 +350,12 @@ run_agent_turn() {
       return 130
     fi
     if [[ "$TASK_TIMEOUT_SEC" =~ ^[0-9]+$ && "$TASK_TIMEOUT_SEC" -gt 0 ]]; then
+      local deadline="$TASK_TIMEOUT_SEC"
+      if [[ "$has_timeout" -eq 1 ]]; then
+        deadline=$((TASK_TIMEOUT_SEC + 35))
+      fi
       local elapsed=$(( $(date -u +%s) - started_ep ))
-      if [[ "$elapsed" -ge "$TASK_TIMEOUT_SEC" ]]; then
+      if [[ "$elapsed" -ge "$deadline" ]]; then
         terminate_agent_process
         timed_out=1
         break
